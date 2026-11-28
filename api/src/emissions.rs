@@ -2,30 +2,6 @@ use ore_mint_api::consts::MAX_SUPPLY;
 
 use crate::consts::ONE_ORE;
 
-/// Circulating supply at which the first emission cut applies.
-pub const EMISSION_CUT_START: u64 = 600_000 * ONE_ORE;
-
-/// Circulating supply step size between emission cuts.
-pub const EMISSION_CUT_STEP: u64 = 100_000 * ONE_ORE;
-
-/// Main reward before any cuts (1.00 ORE).
-pub const MAIN_BASE: u64 = ONE_ORE;
-
-/// Motherlode reward before any cuts (0.20 ORE).
-pub const MOTHERLODE_BASE: u64 = ONE_ORE / 5;
-
-/// Main reward reduction per step (0.05 ORE).
-pub const MAIN_STEP: u64 = ONE_ORE / 20;
-
-/// Motherlode reward reduction per step (0.01 ORE).
-pub const MOTHERLODE_STEP: u64 = ONE_ORE / 100;
-
-/// Floor for main reward (0.05 ORE).
-pub const MAIN_FLOOR: u64 = ONE_ORE / 20;
-
-/// Floor for motherlode reward (0.01 ORE).
-pub const MOTHERLODE_FLOOR: u64 = ONE_ORE / 100;
-
 /// Returns `(main, motherlode, total)` mint amounts for a round given circulating supply.
 ///
 /// Schedule (per round):
@@ -40,18 +16,31 @@ pub fn emission_amounts(circulating: u64) -> (u64, u64, u64) {
         return (0, 0, 0);
     }
 
-    let (mut main, mut motherlode) = if circulating < EMISSION_CUT_START {
-        (MAIN_BASE, MOTHERLODE_BASE)
-    } else {
-        // steps = 0 for [600k, 700k), 1 for [700k, 800k), …, 18 for [2.4M, ∞)
-        let steps = (circulating - EMISSION_CUT_START) / EMISSION_CUT_STEP;
-        let cuts = steps + 1;
-        let main = MAIN_BASE.saturating_sub(MAIN_STEP.saturating_mul(cuts)).max(MAIN_FLOOR);
-        let motherlode = MOTHERLODE_BASE
-            .saturating_sub(MOTHERLODE_STEP.saturating_mul(cuts))
-            .max(MOTHERLODE_FLOOR);
-        (main, motherlode)
+    // Amounts are hundredths of one ORE.
+    let (main, motherlode) = match circulating {
+        x if x < 600_000 * ONE_ORE => (100, 20),
+        x if x < 700_000 * ONE_ORE => (95, 19),
+        x if x < 800_000 * ONE_ORE => (90, 18),
+        x if x < 900_000 * ONE_ORE => (85, 17),
+        x if x < 1_000_000 * ONE_ORE => (80, 16),
+        x if x < 1_100_000 * ONE_ORE => (75, 15),
+        x if x < 1_200_000 * ONE_ORE => (70, 14),
+        x if x < 1_300_000 * ONE_ORE => (65, 13),
+        x if x < 1_400_000 * ONE_ORE => (60, 12),
+        x if x < 1_500_000 * ONE_ORE => (55, 11),
+        x if x < 1_600_000 * ONE_ORE => (50, 10),
+        x if x < 1_700_000 * ONE_ORE => (45, 9),
+        x if x < 1_800_000 * ONE_ORE => (40, 8),
+        x if x < 1_900_000 * ONE_ORE => (35, 7),
+        x if x < 2_000_000 * ONE_ORE => (30, 6),
+        x if x < 2_100_000 * ONE_ORE => (25, 5),
+        x if x < 2_200_000 * ONE_ORE => (20, 4),
+        x if x < 2_300_000 * ONE_ORE => (15, 3),
+        x if x < 2_400_000 * ONE_ORE => (10, 2),
+        _ => (5, 1),
     };
+    let mut main = main * ONE_ORE / 100;
+    let mut motherlode = motherlode * ONE_ORE / 100;
 
     let mut total = main + motherlode;
     if total > remaining {
@@ -75,10 +64,10 @@ mod tests {
 
     #[test]
     fn below_cut_start_is_base_rate() {
-        assert_eq!(emission_amounts(0), (MAIN_BASE, MOTHERLODE_BASE, MAIN_BASE + MOTHERLODE_BASE));
+        assert_eq!(emission_amounts(0), (ore(1.0), ore(0.2), ore(1.2)));
         assert_eq!(
-            emission_amounts(EMISSION_CUT_START - 1),
-            (MAIN_BASE, MOTHERLODE_BASE, MAIN_BASE + MOTHERLODE_BASE)
+            emission_amounts(600_000 * ONE_ORE - 1),
+            (ore(1.0), ore(0.2), ore(1.2))
         );
     }
 
