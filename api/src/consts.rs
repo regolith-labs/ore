@@ -88,6 +88,14 @@ pub const BOOST_RESERVE_TOKEN: Pubkey = pubkey!("Gce36ZUsBDJsoLrfCBxUB5Sfq2DsGun
 /// The fee paid to bots if they checkpoint a user.
 pub const CHECKPOINT_FEE: u64 = 10_000; // 0.00001 SOL
 
+/// Minimum lamports that can be deployed on one square.
+///
+/// Reset floors the fee for every occupied square at 1 lamport, and at another
+/// lamport when that square loses. A 1-lamport square is therefore charged more
+/// than it holds, and a round of those squares can never reset. Two lamports is
+/// the smallest deposit the fee cannot exceed.
+pub const MIN_DEPLOY_LAMPORTS: u64 = 2;
+
 /// Amount paid to bots per transaction for auto-compounding staking yield, in lamports.
 pub const COMPOUND_FEE_PER_TRANSACTION: u64 = 7_000;
 
