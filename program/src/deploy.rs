@@ -214,6 +214,11 @@ pub fn process_deploy(accounts: &[AccountInfo<'_>], data: &[u8]) -> ProgramResul
         }
     }
 
+    // One lamport loses two lamports of fees and can halt reset.
+    if amount < MIN_DEPLOY_LAMPORTS && squares.iter().any(|&selected| selected) {
+        return Err(OreError::AmountTooSmall.into());
+    }
+
     // Open miner account.
     let miner = if miner_info.data_is_empty() {
         create_program_account::<Miner>(
