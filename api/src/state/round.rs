@@ -181,6 +181,26 @@ mod tests {
     }
 
     #[test]
+    fn test_min_deploy_keeps_reset_fees_within_deposits() {
+        let mut round = default_round(1);
+        round.sol = [crate::consts::MIN_DEPLOY_LAMPORTS; 25];
+        let deployed = round.total_deployed();
+        for winning in 0..25 {
+            let (admin_fee, protocol_fee) = round.calculate_fees(winning);
+            assert!(
+                admin_fee + protocol_fee <= deployed,
+                "winning square {winning}: fees {} exceed {deployed}",
+                admin_fee + protocol_fee
+            );
+        }
+
+        round.sol = [crate::consts::MIN_DEPLOY_LAMPORTS - 1; 25];
+        let deployed = round.total_deployed();
+        let (admin_fee, protocol_fee) = round.calculate_fees(0);
+        assert!(admin_fee + protocol_fee > deployed);
+    }
+
+    #[test]
     fn test_distribution_mask_has_exactly_10_bits_set() {
         for id in 0..1000 {
             let round = default_round(id);
