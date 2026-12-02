@@ -119,9 +119,6 @@ async fn main() {
         "checkpoint_backfill" => {
             checkpoint_backfill(&rpc, &payer).await.unwrap();
         }
-        "topup_rounds" => {
-            topup_rounds(&rpc, &payer).await.unwrap();
-        }
         _ => panic!("Invalid command"),
     };
 }
@@ -1140,129 +1137,6 @@ async fn uncheckpointed(
         // }
     }
 
-    Ok(())
-}
-
-async fn topup_rounds(
-    rpc: &RpcClient,
-    payer: &solana_sdk::signer::keypair::Keypair,
-) -> Result<(), anyhow::Error> {
-    let cutoff_round: u64 = std::env::var("CUTOFF_ROUND")
-        .unwrap_or("364830".to_string())
-        .parse()
-        .expect("Invalid CUTOFF_ROUND");
-
-    println!("Fetching all miners...");
-    let miners = get_miners(rpc).await?;
-
-    // Find insolvent rounds: group uncheckpointed miners by round.
-    let mut round_miners: HashMap<u64, Vec<(Pubkey, [u64; 25])>> = HashMap::new();
-    for (_addr, miner) in &miners {
-        if miner.checkpoint_id < miner.round_id && miner.round_id <= cutoff_round {
-            round_miners
-                .entry(miner.round_id)
-                .or_default()
-                .push((miner.authority, miner.deployed));
-        }
-    }
-
-    if round_miners.is_empty() {
-        println!("No insolvent rounds found.");
-        return Ok(());
-    }
-
-    let rent = Rent::default();
-    let round_rent_exempt = rent.minimum_balance(std::mem::size_of::<Round>() + 8);
-
-    let mut round_ids: Vec<u64> = round_miners.keys().copied().collect();
-    round_ids.sort();
-
-    let mut total_topup = 0u64;
-    let mut transfers: Vec<(Pubkey, u64)> = Vec::new();
-
-    for round_id in &round_ids {
-        let round_pda = ore_api::state::round_pda(*round_id).0;
-
-        // Get current round account balance.
-        let balance = rpc.get_balance(&round_pda).await?;
-
-        // Get round data to find winning square.
-        let round = get_round(rpc, *round_id).await?;
-        let rng = round.rng();
-
-        // Calculate total owed to uncheckpointed miners.
-        let mut total_owed = 0u64;
-        if let Some(r) = rng {
-            let winning_square = round.winning_square(r) as usize;
-            for (_authority, deployed) in &round_miners[round_id] {
-                if deployed[winning_square] > 0 {
-                    // Winning square: deployment minus admin fee + parimutuel share.
-                    let dep = deployed[winning_square];
-                    let admin_fee = (dep / 100).max(1);
-                    let base = dep - admin_fee;
-                    let parimutuel = ((round.total_returned_sol as u128 * dep as u128)
-                        / round.deployed[winning_square] as u128)
-                        as u64;
-                    total_owed += base + parimutuel;
-                }
-                // Losers get 0 under old parimutuel logic.
-            }
-        } else {
-            // No RNG — full refund for all miners.
-            for (_authority, deployed) in &round_miners[round_id] {
-                total_owed += deployed.iter().sum::<u64>();
-            }
-        }
-
-        // Calculate deficit.
-        let needed = total_owed + round_rent_exempt;
-        let deficit = needed.saturating_sub(balance);
-
-        println!(
-            "Round {} — balance: {} SOL, owed: {} SOL, rent: {} SOL, deficit: {} SOL",
-            round_id,
-            lamports_to_sol(balance),
-            lamports_to_sol(total_owed),
-            lamports_to_sol(round_rent_exempt),
-            lamports_to_sol(deficit),
-        );
-
-        if deficit > 0 {
-            transfers.push((round_pda, deficit));
-            total_topup += deficit;
-        }
-    }
-
-    if transfers.is_empty() {
-        println!("\nAll rounds are solvent.");
-        return Ok(());
-    }
-
-    println!(
-        "\nTotal top-up needed: {} SOL across {} rounds",
-        lamports_to_sol(total_topup),
-        transfers.len()
-    );
-    println!(
-        "Payer balance: {} SOL",
-        lamports_to_sol(rpc.get_balance(&payer.pubkey()).await?)
-    );
-    println!("\nSending transfers...");
-
-    for (round_pda, amount) in &transfers {
-        let ix = solana_sdk::system_instruction::transfer(&payer.pubkey(), round_pda, *amount);
-        match submit_transaction_no_confirm(rpc, payer, &[ix]).await {
-            Ok(sig) => println!(
-                "  {} — sent {} SOL ({})",
-                round_pda,
-                lamports_to_sol(*amount),
-                sig
-            ),
-            Err(e) => println!("  {} — FAILED: {}", round_pda, e),
-        }
-    }
-
-    println!("\nDone. Now re-run checkpoint_backfill.");
     Ok(())
 }
 
