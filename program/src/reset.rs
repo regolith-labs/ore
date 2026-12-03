@@ -94,6 +94,13 @@ pub fn process_reset(accounts: &[AccountInfo<'_>], _data: &[u8]) -> ProgramResul
     sol_log(&format!("var value: {:?}", value).to_string());
     round.entropy = var.value;
 
+    // Deploy stamps closes_at as end_slot + ONE_DAY_SLOTS. Reset can only land
+    // at or after end_slot, and a crank outage can land after closes_at. Checkpoint
+    // then treats every miner as expired and close sweeps the round. Both the
+    // payout path and the no-rng refund path below still owe miners that SOL, so
+    // leave a full day of slots after this reset.
+    round.closes_at = extend_round_closes_at(round.closes_at, clock.slot);
+
     // Exit early if no slot hash was found.
     let Some(r) = round.rng() else {
         // Slot hash could not be found, refund all SOL.
@@ -256,4 +263,65 @@ pub fn process_reset(accounts: &[AccountInfo<'_>], _data: &[u8]) -> ProgramResul
     round_info.send(protocol_fee, &treasury_info);
 
     Ok(())
+}
+
+/// Checkpoint deadline for the round this reset is finalizing.
+///
+/// `max` leaves an on-time deadline alone when it is already at least
+/// `ONE_DAY_SLOTS` after `reset_slot`. A later reset moves it to
+/// `reset_slot + ONE_DAY_SLOTS` so miners still have a full window.
+fn extend_round_closes_at(closes_at: u64, reset_slot: u64) -> u64 {
+    closes_at.max(reset_slot.saturating_add(ONE_DAY_SLOTS))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::extend_round_closes_at;
+    use ore_api::consts::{ONE_DAY_SLOTS, TWELVE_HOURS_SLOTS};
+
+    #[test]
+    fn late_reset_extends_closes_at_through_a_full_day() {
+        // First deploy sets closes_at = end_slot + ONE_DAY_SLOTS.
+        let end_slot = 5_000_000u64;
+        let original_closes_at = end_slot + ONE_DAY_SLOTS;
+        // Entropy or reset crank returns after that deadline.
+        let reset_slot = original_closes_at + 80_000;
+        let closes_at = extend_round_closes_at(original_closes_at, reset_slot);
+
+        assert!(closes_at >= reset_slot.saturating_add(ONE_DAY_SLOTS));
+        assert_eq!(closes_at, reset_slot.saturating_add(ONE_DAY_SLOTS));
+
+        // checkpoint.rs collects the bot fee once slot >= closes_at - 12h of
+        // slots. The extended deadline keeps that window after the reset slot
+        // and strictly before expiry, so the subtraction cannot underflow.
+        let bot_fee_opens_at = closes_at - TWELVE_HOURS_SLOTS;
+        assert!(reset_slot < bot_fee_opens_at);
+        assert!(bot_fee_opens_at < closes_at);
+        assert_eq!(closes_at - bot_fee_opens_at, TWELVE_HOURS_SLOTS);
+    }
+
+    #[test]
+    fn on_time_reset_leaves_closes_at_unchanged() {
+        // Reset in the same slot as end_slot. The original deadline is already
+        // exactly ONE_DAY_SLOTS later, which is a full window after reset.
+        let end_slot = 5_000_000u64;
+        let original_closes_at = end_slot + ONE_DAY_SLOTS;
+        let reset_slot = end_slot;
+        assert!(reset_slot < original_closes_at);
+        assert_eq!(
+            extend_round_closes_at(original_closes_at, reset_slot),
+            original_closes_at
+        );
+    }
+
+    #[test]
+    fn reset_near_u64_max_saturates_closes_at() {
+        let closes_at = extend_round_closes_at(1, u64::MAX - 10);
+        assert_eq!(closes_at, u64::MAX);
+        // Same subtraction checkpoint uses for the bot-fee window.
+        assert_eq!(
+            closes_at - TWELVE_HOURS_SLOTS,
+            u64::MAX - TWELVE_HOURS_SLOTS
+        );
+    }
 }
