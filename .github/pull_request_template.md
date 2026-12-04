@@ -1,4 +1,4 @@
-<!-- Save as .github/pull_request_template.md in each core repo. Keep the whole body short. -->
+<!-- Keep the whole body short. -->
 ## Why
 <One or two sentences: the problem, not the solution.>
 

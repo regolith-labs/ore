@@ -1,6 +1,6 @@
 # ore (on-chain mining program)
 
-Read before changing anything here. Full map: `repo-map.md` in the playbook skill. Process: the `playbook` skill.
+Read before changing anything here. The launcher follows the ORE engineering playbook; this file is the repo-local copy of the rules that matter here.
 
 ## What this repo is, and is not
 Solana program for mining: miners deploy SOL onto a board of squares, rounds reset, winners claim ORE/SOL. Also the admin flows (wrap, buyback, bury, protocol config).
@@ -17,15 +17,14 @@ Solana program for mining: miners deploy SOL onto a board of squares, rounds res
 
 ## Local build and test
 - rustc 1.88.0 (`rust-toolchain.toml`).
-- `cargo build-sbf --manifest-path program/Cargo.toml`
-- `./localnet.sh` starts `solana-test-validator` with `target/deploy/ore.so` and cloned mainnet accounts.
-- The README mentions `cargo test-sbf`, but there is no `tests/` directory. Say what you actually ran. If you add a test, keep it small and behavioral.
+- `cargo build-sbf --manifest-path program/Cargo.toml` builds `target/deploy/ore.so`.
+- `cargo test --locked` runs the unit tests in `api/` and `program/`. Say what you actually ran. If you add a test, keep it small and behavioral.
 
 ## Risk tier
 **Highest.** Change this program only for a serious issue (solvency-class). Any change to instructions, account layouts, constants or fees is a contract change: write the spec and send it to Nick before any code.
 Nick reads this code line by line. Keep it human-readable: short functions, plain names, no clever macros, no speculative guards. The smallest diff wins, and a deletion beats an addition. Reviewer runs the full panel (`/deslop`, `/thermo-nuclear-code-quality-review`, `/no-comments`, `/blast-radius`, `/interrogate`).
-- A new SDK version of `api/` is bumped and published by Nick only. Downstream repos pin to the published version.
-- `MIN_DEPLOY_LAMPORTS` is 2. `CHECKPOINT_FEE` is 10_000 lamports.
+- A new `ore-api` version is published by Nick only. Every consumer pins to it afterwards.
+- Fee and deploy constants live in `api/src/consts.rs`. Read them there.
 
 ## Process for every change
 1. Confirm this is the right repo (rule below). Read this file, then the task brief.
