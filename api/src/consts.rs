@@ -94,33 +94,7 @@ pub const CHECKPOINT_FEE: u64 = 10_000; // 0.00001 SOL
 /// lamport when that square loses. A 1-lamport square is therefore charged more
 /// than it holds, and a round of those squares can never reset. Two lamports is
 /// the smallest deposit the fee cannot exceed.
-///
-/// Zero is not a deploy. `automate` may store it so a wrapper can create the
-/// miner account, and `deploy` skips that automation before moving lamports.
 pub const MIN_DEPLOY_LAMPORTS: u64 = 2;
-
-/// `automate` rejects positive amounts that deploy can never land. Zero is a
-/// placeholder, not dust: it creates or updates the miner and is skipped on crank.
-pub fn automate_rejects_amount(amount: u64) -> bool {
-    amount > 0 && amount < MIN_DEPLOY_LAMPORTS
-}
-
-/// True when this per-square amount must not be written onto a selected square.
-///
-/// Zero and every amount below [`MIN_DEPLOY_LAMPORTS`] are included. An empty
-/// mask selects nothing, so there is no square to under-fund.
-pub fn deploy_rejects_amount(amount: u64, any_square_selected: bool) -> bool {
-    any_square_selected && amount < MIN_DEPLOY_LAMPORTS
-}
-
-/// Stored automation amount that must not be cranked.
-///
-/// `deploy` returns before it starts a round, tops up the checkpoint fee, or
-/// pays the executor. Those steps run for a normal deploy; a placeholder has
-/// nothing to deploy and must not trigger them.
-pub fn automation_amount_is_placeholder(amount: u64) -> bool {
-    amount == 0
-}
 
 /// Amount paid to bots per transaction for auto-compounding staking yield, in lamports.
 pub const COMPOUND_FEE_PER_TRANSACTION: u64 = 7_000;
@@ -148,35 +122,3 @@ pub const TREASURY_ADDRESS: Pubkey = pubkey!("45db2FSR4mcXdSVVZbKbwojU6uYDpMyhpE
 
 /// The address of the config account.
 pub const CONFIG_ADDRESS: Pubkey = pubkey!("9c9X7aDRAF41faiDs94ELjT19UrGnn72wBW9hPsS4Awy");
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn automate_allows_zero_and_rejects_dust() {
-        assert!(!automate_rejects_amount(0));
-        assert!(automation_amount_is_placeholder(0));
-
-        assert!(automate_rejects_amount(1));
-        assert!(!automation_amount_is_placeholder(1));
-
-        assert!(!automate_rejects_amount(MIN_DEPLOY_LAMPORTS));
-        assert!(!automation_amount_is_placeholder(MIN_DEPLOY_LAMPORTS));
-        assert!(!automate_rejects_amount(u64::MAX));
-    }
-
-    #[test]
-    fn deploy_rejects_zero_and_dust_on_a_selected_square() {
-        for amount in [0u64, 1] {
-            assert!(deploy_rejects_amount(amount, true));
-            assert!(
-                !deploy_rejects_amount(amount, false),
-                "an empty mask does not fund a square"
-            );
-        }
-        assert!(!deploy_rejects_amount(MIN_DEPLOY_LAMPORTS, true));
-        assert!(!deploy_rejects_amount(MIN_DEPLOY_LAMPORTS, false));
-        assert!(!deploy_rejects_amount(50, true));
-    }
-}

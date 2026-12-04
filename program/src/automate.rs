@@ -96,15 +96,6 @@ pub fn process_automate(accounts: &[AccountInfo<'_>], data: &[u8]) -> ProgramRes
         return Ok(());
     }
 
-    // Zero is a placeholder. Wrappers create the miner here (there is no
-    // separate create-miner instruction) and then close the automation.
-    // Deploy skips a stored zero before it moves lamports. A positive amount
-    // below the reset-safe minimum is still rejected, because that amount
-    // would be deployed.
-    if automate_rejects_amount(amount) {
-        return Err(OreError::AmountTooSmall.into());
-    }
-
     // Create automation.
     let automation = if automation_info.data_is_empty() {
         create_program_account::<Automation>(
