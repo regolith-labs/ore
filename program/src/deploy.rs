@@ -24,6 +24,25 @@ pub fn process_deploy(accounts: &[AccountInfo<'_>], data: &[u8]) -> ProgramResul
     automation_info
         .is_writable()?
         .has_seeds(&[AUTOMATION, &authority_info.key.to_bytes()], &ore_api::ID)?;
+
+    // Stored amount 0 is a miner-creation placeholder, not a deploy. Return
+    // before the round can start and before any lamports move. The checkpoint
+    // fee top-up and the automation payout both sit later in this instruction;
+    // running them for a placeholder would charge the executor.
+    if !automation_info.data_is_empty() {
+        let skip_placeholder = {
+            let automation = automation_info.as_account::<Automation>(&ore_api::ID)?;
+            automation_amount_is_placeholder(automation.amount)
+                && automation.authority == *authority_info.key
+                && (automation.executor == *signer_info.key
+                    || automation.executor == EXECUTOR_ADDRESS)
+        };
+        if skip_placeholder {
+            sol_log("Skipping deploy for zero-amount automation");
+            return Ok(());
+        }
+    }
+
     let config = config_info
         .has_address(&CONFIG_ADDRESS)?
         .as_account::<Config>(&ore_api::ID)?;
@@ -93,18 +112,19 @@ pub fn process_deploy(accounts: &[AccountInfo<'_>], data: &[u8]) -> ProgramResul
     // Update amount and mask for automation.
     let mut squares = [false; 25];
     if let Some(automation) = &automation {
-        // Set amount and squares based on automation strategy.
-        match AutomationStrategy::from_u64(automation.strategy as u64) {
+        // Preferred and Random deploy the stored amount. Discretionary caps the
+        // executor's amount at the stored amount, so a stored 0 stays 0.
+        let automation_strategy = AutomationStrategy::from_u64(automation.strategy as u64);
+        amount = automation_strategy.resolved_amount(automation.amount, amount);
+        match automation_strategy {
             AutomationStrategy::Preferred => {
                 // Preferred automation strategy. Use the miner authority's provided mask.
-                amount = automation.amount;
                 for i in 0..25 {
                     squares[i] = (automation.mask & (1 << i)) != 0;
                 }
             }
             AutomationStrategy::Random => {
                 // Random automation strategy. Generate a random mask based on number of squares user wants to deploy to.
-                amount = automation.amount;
 
                 // If first deploy, use the mask provided by the user.
                 if automation.total_sol_spent == 0 {
@@ -200,7 +220,6 @@ pub fn process_deploy(accounts: &[AccountInfo<'_>], data: &[u8]) -> ProgramResul
             }
             AutomationStrategy::Discretionary | AutomationStrategy::DiscretionaryBps => {
                 // Discretionary automation strategy. Use the executor's provided mask.
-                amount = amount.min(automation.amount);
                 for i in 0..25 {
                     squares[i] = (mask & (1 << i)) != 0;
                 }
@@ -214,8 +233,10 @@ pub fn process_deploy(accounts: &[AccountInfo<'_>], data: &[u8]) -> ProgramResul
         }
     }
 
-    // One lamport loses two lamports of fees and can halt reset.
-    if amount < MIN_DEPLOY_LAMPORTS && squares.iter().any(|&selected| selected) {
+    // One lamport on a selected square is charged two lamports when it loses,
+    // which can halt reset. Zero is rejected on a selected square as well.
+    // An empty mask deploys onto nothing, so the minimum does not apply.
+    if deploy_rejects_amount(amount, squares.iter().any(|&selected| selected)) {
         return Err(OreError::AmountTooSmall.into());
     }
 

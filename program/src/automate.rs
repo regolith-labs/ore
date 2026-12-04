@@ -96,8 +96,12 @@ pub fn process_automate(accounts: &[AccountInfo<'_>], data: &[u8]) -> ProgramRes
         return Ok(());
     }
 
-    // Deploy rejects anything below this, so don't store an amount that can only fail.
-    if amount < MIN_DEPLOY_LAMPORTS {
+    // Zero is a placeholder. Wrappers create the miner here (there is no
+    // separate create-miner instruction) and then close the automation.
+    // Deploy skips a stored zero before it moves lamports. A positive amount
+    // below the reset-safe minimum is still rejected, because that amount
+    // would be deployed.
+    if automate_rejects_amount(amount) {
         return Err(OreError::AmountTooSmall.into());
     }
 

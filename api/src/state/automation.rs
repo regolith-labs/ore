@@ -83,6 +83,17 @@ impl AutomationStrategy {
     pub fn from_u64(value: u64) -> Self {
         Self::try_from(value as u8).unwrap()
     }
+
+    /// Lamports per square a crank will try to deploy.
+    ///
+    /// Preferred and Random use the stored amount. Discretionary strategies
+    /// take the executor's amount up to that cap, so a stored zero stays zero.
+    pub fn resolved_amount(self, automation_amount: u64, executor_amount: u64) -> u64 {
+        match self {
+            Self::Preferred | Self::Random => automation_amount,
+            Self::Discretionary | Self::DiscretionaryBps => executor_amount.min(automation_amount),
+        }
+    }
 }
 
 impl Default for AutomationConditions {
@@ -145,3 +156,127 @@ impl Automation {
 }
 
 account!(OreAccount, Automation);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::consts::{
+        automate_rejects_amount, automation_amount_is_placeholder, deploy_rejects_amount,
+        MIN_DEPLOY_LAMPORTS,
+    };
+
+    fn strategies() -> [AutomationStrategy; 4] {
+        [
+            AutomationStrategy::Random,
+            AutomationStrategy::Preferred,
+            AutomationStrategy::Discretionary,
+            AutomationStrategy::DiscretionaryBps,
+        ]
+    }
+
+    fn automation(amount: u64, fee: u64, strategy: AutomationStrategy) -> Automation {
+        Automation {
+            amount,
+            authority: Pubkey::default(),
+            balance: 0,
+            executor: Pubkey::default(),
+            fee,
+            strategy: strategy as u64,
+            mask: 0,
+            reload: 0,
+            total_sol_spent: 0,
+            total_ore_earned: 0,
+            conditions: AutomationConditions::default(),
+        }
+    }
+
+    #[test]
+    fn stored_zero_resolves_to_zero_for_every_strategy() {
+        let executor_amount = 1_000_000u64;
+        for strategy in strategies() {
+            let resolved = strategy.resolved_amount(0, executor_amount);
+            assert_eq!(resolved, 0, "{strategy:?}");
+            assert!(automation_amount_is_placeholder(0));
+            assert!(!automate_rejects_amount(0));
+            // The crank skips a stored zero before this check. If it did not,
+            // a selected square would still be rejected and an empty mask
+            // would not write a square.
+            assert!(deploy_rejects_amount(resolved, true));
+            assert!(!deploy_rejects_amount(resolved, false));
+        }
+    }
+
+    #[test]
+    fn dust_is_rejected_for_automate_and_automated_deploy() {
+        let dust = MIN_DEPLOY_LAMPORTS - 1;
+        assert_eq!(dust, 1);
+        assert!(automate_rejects_amount(dust));
+        for strategy in strategies() {
+            let resolved = strategy.resolved_amount(dust, dust);
+            assert_eq!(resolved, dust, "{strategy:?}");
+            assert!(deploy_rejects_amount(resolved, true), "{strategy:?}");
+        }
+        // The executor cannot raise a dust cap, and a dust order under a
+        // larger cap is still dust.
+        assert_eq!(
+            AutomationStrategy::Discretionary.resolved_amount(dust, 500),
+            dust
+        );
+        assert_eq!(
+            AutomationStrategy::DiscretionaryBps.resolved_amount(500, dust),
+            dust
+        );
+        assert!(deploy_rejects_amount(dust, true));
+    }
+
+    #[test]
+    fn discretionary_zero_order_is_rejected_when_a_square_is_selected() {
+        // Stored amount is a real deploy, so this is not a placeholder skip.
+        // The executor's 0 is capped by that amount and then rejected.
+        let stored = MIN_DEPLOY_LAMPORTS;
+        assert!(!automation_amount_is_placeholder(stored));
+        let resolved = AutomationStrategy::Discretionary.resolved_amount(stored, 0);
+        assert_eq!(resolved, 0);
+        assert!(deploy_rejects_amount(resolved, true));
+        assert!(
+            !deploy_rejects_amount(resolved, false),
+            "executor sent an empty mask"
+        );
+    }
+
+    #[test]
+    fn preferred_and_random_ignore_the_executor_amount() {
+        for strategy in [AutomationStrategy::Preferred, AutomationStrategy::Random] {
+            assert_eq!(
+                strategy.resolved_amount(MIN_DEPLOY_LAMPORTS, 0),
+                MIN_DEPLOY_LAMPORTS
+            );
+            assert!(!deploy_rejects_amount(MIN_DEPLOY_LAMPORTS, true));
+            assert!(!automate_rejects_amount(MIN_DEPLOY_LAMPORTS));
+        }
+        assert_eq!(
+            AutomationStrategy::Discretionary.resolved_amount(10, MIN_DEPLOY_LAMPORTS),
+            MIN_DEPLOY_LAMPORTS
+        );
+    }
+
+    #[test]
+    fn zero_fee_pays_the_executor_nothing() {
+        let placeholder = automation(0, 0, AutomationStrategy::Preferred);
+        assert_eq!(placeholder.min_fee(0), 0);
+        assert_eq!(placeholder.min_fee(placeholder.amount), 0);
+        // deploy closes an automation when balance < amount + min_fee(amount).
+        // Zero amount and zero fee would neither pay the executor nor close.
+        assert!(
+            placeholder.balance >= placeholder.amount + placeholder.min_fee(placeholder.amount)
+        );
+
+        // A flat fee is owed even on a zero-size deploy. The placeholder crank
+        // returns before that transfer.
+        let flat = automation(0, 50_000, AutomationStrategy::Preferred);
+        assert_eq!(flat.min_fee(0), 50_000);
+
+        let bps = automation(0, 100, AutomationStrategy::DiscretionaryBps);
+        assert_eq!(bps.min_fee(0), 0);
+    }
+}

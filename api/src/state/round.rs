@@ -201,6 +201,28 @@ mod tests {
     }
 
     #[test]
+    fn test_zero_squares_add_no_reset_fee() {
+        let mut round = default_round(1);
+        let (admin_fee, protocol_fee) = round.calculate_fees(0);
+        assert_eq!(admin_fee, 0);
+        assert_eq!(protocol_fee, 0);
+
+        // An unoccupied neighbor contributes nothing. One minimum square stays
+        // inside its own deposit for every winning square.
+        round.sol[3] = crate::consts::MIN_DEPLOY_LAMPORTS;
+        let deployed = round.total_deployed();
+        assert_eq!(deployed, crate::consts::MIN_DEPLOY_LAMPORTS);
+        for winning in 0..25 {
+            let (admin_fee, protocol_fee) = round.calculate_fees(winning);
+            assert!(
+                admin_fee + protocol_fee <= deployed,
+                "winning square {winning}: fees {} exceed {deployed}",
+                admin_fee + protocol_fee
+            );
+        }
+    }
+
+    #[test]
     fn test_distribution_mask_has_exactly_10_bits_set() {
         for id in 0..1000 {
             let round = default_round(id);
