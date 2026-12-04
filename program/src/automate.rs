@@ -96,11 +96,6 @@ pub fn process_automate(accounts: &[AccountInfo<'_>], data: &[u8]) -> ProgramRes
         return Ok(());
     }
 
-    // Deploy rejects anything below this, so don't store an amount that can only fail.
-    if amount < MIN_DEPLOY_LAMPORTS {
-        return Err(OreError::AmountTooSmall.into());
-    }
-
     // Create automation.
     let automation = if automation_info.data_is_empty() {
         create_program_account::<Automation>(
