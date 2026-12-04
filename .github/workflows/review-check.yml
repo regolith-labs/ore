@@ -1,0 +1,20 @@
+# Save as .github/workflows/review-check.yml. Fails a PR until its body has a filled "Reviewer verdict:" line.
+name: review-check
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+permissions: {}
+jobs:
+  verdict:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require a filled reviewer verdict
+        env:
+          BODY: ${{ github.event.pull_request.body }}
+        run: |
+          if printf '%s\n' "$BODY" | grep -Eq "^Reviewer verdict: (SHIP WITH CHANGES|SHIP|DON'T SHIP) \(round [12] of 2\)"; then
+            echo "Reviewer verdict found."
+          else
+            echo "::error::PR body needs a line like: Reviewer verdict: SHIP (round 1 of 2)"
+            exit 1
+          fi
