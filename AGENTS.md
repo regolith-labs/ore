@@ -32,7 +32,7 @@ Nick reads this code line by line. Keep it human-readable: short functions, plai
 3. Interfaces shared with another repo: spec them first (`/architect`). The spec goes to Nick first for anything here.
 4. Implement, reusing existing helpers. Run the local commands above and report exactly what you ran.
 5. Self-pass on your diff with `/deslop` and `/no-comments`, then open the PR ready for review using `.github/pull_request_template.md`. Title: `type(scope): subject`.
-6. Report the PR to whoever launched you, then apply the independent reviewer's findings. Two rounds maximum. Fill the `Reviewer verdict:` line (CI checks it).
+6. Report the PR to whoever launched you, then apply the independent reviewer's findings. Two rounds maximum. PRs opened by Nick's coding agents go through an agent review loop run by the launching bot; PRs from human engineers are not part of it.
 7. Never merge, deploy, upgrade a program or publish a crate. Nick does that.
 8. If the change needs a new crate version published, stop and tell the launcher which crate and version. Nick publishes, then you update the pin.
 
@@ -40,4 +40,4 @@ Nick reads this code line by line. Keep it human-readable: short functions, plai
 If the task needs a change that belongs in another repo (see the neighbors above), stop. Change nothing, and report to the launcher: the repo you think is right and why. Do not "just fix it here".
 
 ## Report back
-When you open the PR, tell the launcher: PR link, tier, two-sentence summary, net lines changed, the commands you ran and their result, and anything unproven. After review, add the verdict and round count. Keep it short: link first, evidence second, no pasted code.
+When you open the PR, tell the launcher: PR link, tier, two-sentence summary, net lines changed, the commands you ran and their result, and anything unproven. Keep it short: link first, evidence second, no pasted code.
