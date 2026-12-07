@@ -16,8 +16,3 @@ Risk tier: <Highest | High | Normal>
 ## Tested locally
 <Exact commands and results, e.g. cargo test --locked: 42 passed; dx serve --web: stake page checked. For multi-repo: localnet.sh + local API + dx serve end-to-end result.>
 Not tested: <anything unproven, or "nothing">
-
-## Review
-Reviewer verdict: <SHIP | SHIP WITH CHANGES | DON'T SHIP> (round <1|2> of 2)
-Models: coder <model>, reviewer <model>
-Unresolved points: <list, or "none">
