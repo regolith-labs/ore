@@ -8,7 +8,7 @@
 ## Feature
 Feature name: <name, or "none" for a single-repo change>
 Sibling PRs: <links to the PRs in the other repos, or "none">
-Merge order: <e.g. 1. Nick upgrades ore program -> 2. ore-api (this works with the old program) -> 3. x100-app>
+Merge order: <e.g. 1. The maintainer upgrades ore program -> 2. ore-api (this works with the old program) -> 3. x100-app>
 
 ## Risk tier
 Risk tier: <Highest | High | Normal>
