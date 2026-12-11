@@ -1,6 +1,5 @@
 mod automate;
 mod bury;
-mod buyback;
 mod checkpoint;
 mod claim_ore;
 mod claim_sol;
@@ -14,7 +13,6 @@ mod wrap;
 
 use automate::*;
 use bury::*;
-use buyback::*;
 use checkpoint::*;
 use claim_ore::*;
 use claim_sol::*;
@@ -49,7 +47,7 @@ pub fn process_instruction(
         OreInstruction::Reset => process_reset(accounts, data)?,
 
         // Admin
-        OreInstruction::Buyback => process_buyback(accounts, data)?,
+        OreInstruction::Buyback => return Err(ProgramError::InvalidInstructionData),
         OreInstruction::Bury => process_bury(accounts, data)?,
         OreInstruction::Wrap => process_wrap(accounts, data)?,
         OreInstruction::NewVar => process_new_var(accounts, data)?,

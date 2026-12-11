@@ -3,12 +3,6 @@ use std::{collections::HashMap, str::FromStr};
 use curve25519_dalek::edwards::CompressedEdwardsY;
 
 use entropy_api::prelude::*;
-use jup_swap::{
-    quote::QuoteRequest,
-    swap::SwapRequest,
-    transaction_config::{DynamicSlippageSettings, TransactionConfig},
-    JupiterSwapApiClient,
-};
 use ore_api::prelude::*;
 use solana_account_decoder::UiAccountEncoding;
 use solana_client::{
@@ -333,77 +327,17 @@ async fn buyback(
     rpc: &RpcClient,
     payer: &solana_sdk::signer::keypair::Keypair,
 ) -> Result<(), anyhow::Error> {
-    // Get swap amount. Mirror on-chain math: liq gets total * 10 / 100, swap gets the rest.
+    let receivables = pubkey!("Ag3AkRaEbqu3yEVibhEQsgEAxoLrC2MyEcxSEXRxfCuu");
     let lamports = rpc.get_balance(&TREASURY_ADDRESS).await?;
     let balance = lamports - Rent::default().minimum_balance(Treasury::SIZE);
-    let total_amount = balance.min(10 * LAMPORTS_PER_SOL);
-    let liq_amount = total_amount * 0 / 100;
-    let amount = total_amount - liq_amount;
-
-    // Build quote request.
-    const INPUT_MINT: Pubkey = pubkey!("So11111111111111111111111111111111111111112");
-    const OUTPUT_MINT: Pubkey = pubkey!("oreoU2P8bN6jkk3jbaiVxYnG1dCXcYxwhwyK9jSybcp");
-    let api_base_url =
-        std::env::var("API_BASE_URL").unwrap_or("https://lite-api.jup.ag/swap/v1".into());
-    let jupiter_swap_api_client = JupiterSwapApiClient::new(api_base_url);
-    let quote_request = QuoteRequest {
-        amount,
-        input_mint: INPUT_MINT,
-        output_mint: OUTPUT_MINT,
-        max_accounts: Some(55),
-        ..QuoteRequest::default()
-    };
-
-    // GET /quote
-    let quote_response = match jupiter_swap_api_client.quote(&quote_request).await {
-        Ok(quote_response) => quote_response,
-        Err(e) => {
-            println!("quote failed: {e:#?}");
-            return Err(anyhow::anyhow!("quote failed: {e:#?}"));
-        }
-    };
-
-    // GET /swap/instructions
-    let treasury_address = ore_api::state::treasury_pda().0;
-    let response = jupiter_swap_api_client
-        .swap_instructions(&SwapRequest {
-            user_public_key: treasury_address,
-            quote_response,
-            config: TransactionConfig {
-                skip_user_accounts_rpc_calls: true,
-                wrap_and_unwrap_sol: false,
-                dynamic_compute_unit_limit: true,
-                dynamic_slippage: Some(DynamicSlippageSettings {
-                    min_bps: Some(50),
-                    max_bps: Some(1000),
-                }),
-                ..TransactionConfig::default()
-            },
-        })
-        .await
-        .unwrap();
-
-    let address_lookup_table_accounts =
-        get_address_lookup_table_accounts(rpc, response.address_lookup_table_addresses)
-            .await
-            .unwrap();
-
-    // Build transaction.
-    let manager = pubkey!("Ag3AkRaEbqu3yEVibhEQsgEAxoLrC2MyEcxSEXRxfCuu");
-    let wrap_ix = ore_api::sdk::wrap(payer.pubkey(), manager, u64::MAX);
-    let buyback_ix = ore_api::sdk::buyback(
-        payer.pubkey(),
-        &response.swap_instruction.accounts,
-        &response.swap_instruction.data,
-    );
-    simulate_transaction_with_address_lookup_tables(
-        rpc,
-        payer,
-        &[wrap_ix, buyback_ix],
-        address_lookup_table_accounts,
-    )
-    .await;
-
+    let amount = balance.min(100 * LAMPORTS_PER_SOL);
+    if amount == 0 {
+        println!("Treasury has no SOL to sweep");
+        return Ok(());
+    }
+    let wrap_ix = ore_api::sdk::wrap(payer.pubkey(), receivables, amount);
+    let sig = submit_transaction(rpc, payer, &[wrap_ix]).await?;
+    println!("Swept {amount} lamports to the reserve: {sig}");
     Ok(())
 }
 
