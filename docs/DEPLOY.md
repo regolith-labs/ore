@@ -247,3 +247,22 @@ When executing this runbook:
 - **Step 8**: Use `AskUserQuestion` to prompt the user to confirm the multisig deployment has been fully executed
 - **Step 9**: Only run cleanup after user confirms deployment is complete
 - **Step 10**: Retry the verification job command until it succeeds (may fail due to rate limits or temporary issues)
+
+## CLI Claim Notes
+
+When using the CLI `claim` command with the `RECIPIENT` option set, it's important to understand the destinations of the claimed assets:
+
+- **SOL**: Goes to the `signer_info` account.
+- **ORE**: Transferred to the specified `RECIPIENT` account.
+
+### Operator Checklist
+
+- **After confirmation**, check the signer's native SOL balance separately from the token transfer. Account for transaction fees when reconciling the change.
+- **Keep SOL for future deployments and fees**. If the operator wants USDC, handle any conversion separately in a wallet they control. Never import the CLI key into a website.
+- **If the conversion is cancelled**, the confirmed claim stands. Do not retry the claim to complete a swap.
+
+### Example SOL to USDC Conversion
+
+An optional [SOL to USDC quote example](https://www.bitpont.com/swap/sol/usdc/) could illustrate the difference between claimed SOL and minimum proceeds. A 1 SOL quote estimated 60.048741 USDC with a 59.748498 minimum, including a 0.241159 USDC Bitpont fee. Network fees were unestimated and quotes change.
+
+**Note**: Documentation only. No change to the claim instructions, transaction, or program fees.
