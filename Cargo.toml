@@ -2,6 +2,9 @@
 resolver = "2"
 members = ["api", "program"]
 
+[workspace.metadata.cli]
+solana = "4.3.0"
+
 [workspace.package]
 version = "3.10.0"
 edition = "2021"
