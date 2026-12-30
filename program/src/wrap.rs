@@ -12,7 +12,7 @@ const RECEIVABLES: Pubkey = pubkey!("Ag3AkRaEbqu3yEVibhEQsgEAxoLrC2MyEcxSEXRxfCu
 
 /// Send vaulted SOL from the treasury to the reserve.
 pub fn process_wrap(accounts: &[AccountInfo<'_>], data: &[u8]) -> ProgramResult {
-    let _args = Wrap::try_from_bytes(data)?;
+    Wrap::try_from_bytes(data)?;
 
     let [signer_info, board_info, receivables_info, treasury_info, ore_program] = accounts else {
         return Err(ProgramError::NotEnoughAccountKeys);
