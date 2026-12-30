@@ -15,7 +15,7 @@ use solana_sdk::{
     address_lookup_table::{state::AddressLookupTable, AddressLookupTableAccount},
     compute_budget::ComputeBudgetInstruction,
     message::{v0::Message, VersionedMessage},
-    native_token::{lamports_to_sol, LAMPORTS_PER_SOL},
+    native_token::lamports_to_sol,
     pubkey::Pubkey,
     rent::Rent,
     signature::{read_keypair_file, Signature, Signer},
@@ -330,14 +330,13 @@ async fn buyback(
     let receivables = pubkey!("Ag3AkRaEbqu3yEVibhEQsgEAxoLrC2MyEcxSEXRxfCuu");
     let lamports = rpc.get_balance(&TREASURY_ADDRESS).await?;
     let balance = lamports - Rent::default().minimum_balance(Treasury::SIZE);
-    let amount = balance.min(100 * LAMPORTS_PER_SOL);
-    if amount == 0 {
+    if balance == 0 {
         println!("Treasury has no SOL to sweep");
         return Ok(());
     }
-    let wrap_ix = ore_api::sdk::wrap(payer.pubkey(), receivables, amount);
+    let wrap_ix = ore_api::sdk::wrap(payer.pubkey(), receivables, u64::MAX);
     let sig = submit_transaction(rpc, payer, &[wrap_ix]).await?;
-    println!("Swept {amount} lamports to the reserve: {sig}");
+    println!("Swept {balance} lamports to the reserve: {sig}");
     Ok(())
 }
 
