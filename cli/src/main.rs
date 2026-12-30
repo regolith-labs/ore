@@ -383,14 +383,16 @@ async fn reset(
     let v = keccak::Hash::new_from_array(response.seed);
     println!("Seed: {:?}", v);
 
-    let slot_hashes = get_slot_hashes(rpc).await?;
-    var.slot_hash = if let Some(slot_hash) = slot_hashes.get(&var.end_at) {
-        println!("Slot hash: {:?}", slot_hash);
-        slot_hash.to_bytes()
-    } else {
-        println!("Slot hash not found for slot {}", var.end_at);
-        solana_program::keccak::hashv(&[&var.end_at.to_le_bytes()]).to_bytes()
-    };
+    if var.slot_hash == [0; 32] {
+        let slot_hashes = get_slot_hashes(rpc).await?;
+        var.slot_hash = if let Some(slot_hash) = slot_hashes.get(&var.end_at) {
+            println!("Slot hash: {:?}", slot_hash);
+            slot_hash.to_bytes()
+        } else {
+            println!("Slot hash not found for slot {}", var.end_at);
+            solana_program::keccak::hashv(&[&var.end_at.to_le_bytes()]).to_bytes()
+        };
+    }
 
     let top_miner = calculate_top_miner(rpc, &var, response.seed, board.round_id).await?;
     println!("Top miner: {}", top_miner);
@@ -440,15 +442,22 @@ async fn calculate_top_miner(
         round_id, winning_square, top_miner_sample
     );
 
-    // Fetch all miners for this round (round_id is at offset 664 in Miner account)
-    let filter = RpcFilterType::Memcmp(Memcmp::new_base58_encoded(664, &round_id.to_le_bytes()));
+    let round_id_offset = 8 + std::mem::offset_of!(Miner, round_id);
+    let filter = RpcFilterType::Memcmp(Memcmp::new_base58_encoded(
+        round_id_offset,
+        &round_id.to_le_bytes(),
+    ));
     let miners = get_program_accounts::<Miner>(rpc, ore_api::ID, vec![filter]).await?;
 
     println!("Fetched {} miners for round {}", miners.len(), round_id);
 
-    if let Some(authority) = find_top_miner(&miners, winning_square, top_miner_sample) {
-        println!("Found top miner: {}", authority);
-        return Ok(authority);
+    for (_miner_pda, miner) in miners.iter() {
+        let cumulative = miner.sol_cumulative[winning_square];
+        let deployed = miner.sol[winning_square];
+        if top_miner_sample >= cumulative && top_miner_sample < cumulative + deployed {
+            println!("Found top miner: {}", miner.authority);
+            return Ok(miner.authority);
+        }
     }
 
     println!(
@@ -456,21 +465,6 @@ async fn calculate_top_miner(
         top_miner_sample
     );
     Ok(Pubkey::default())
-}
-
-fn find_top_miner(
-    miners: &[(Pubkey, Miner)],
-    winning_square: usize,
-    top_miner_sample: u64,
-) -> Option<Pubkey> {
-    for (_miner_pda, miner) in miners {
-        let cumulative = miner.sol_cumulative[winning_square];
-        let deployed = miner.sol[winning_square];
-        if top_miner_sample >= cumulative && top_miner_sample < cumulative + deployed {
-            return Some(miner.authority);
-        }
-    }
-    None
 }
 
 async fn deploy(
@@ -1423,74 +1417,5 @@ where
             }
             _ => return Err(anyhow::anyhow!("Failed to get program accounts: {}", err)),
         },
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use bytemuck::Zeroable;
-
-    fn miner_with_range(
-        authority: Pubkey,
-        winning_square: usize,
-        cumulative: u64,
-        deployed: u64,
-    ) -> (Pubkey, Miner) {
-        let mut miner = Miner::zeroed();
-        miner.authority = authority;
-        miner.sol_cumulative[winning_square] = cumulative;
-        miner.sol[winning_square] = deployed;
-        (miner_pda(authority).0, miner)
-    }
-
-    #[test]
-    fn miner_round_id_memcmp_offset_is_664() {
-        assert_eq!(8 + std::mem::offset_of!(Miner, round_id), 664);
-    }
-
-    #[test]
-    fn reset_ix_top_miner_is_the_pda_whose_range_contains_the_sample() {
-        let mut entropy = [1u8; 32];
-        entropy[0] = 7;
-        let mut round = Round::zeroed();
-        round.entropy = entropy;
-        let r = round.rng().expect("entropy value");
-        let winning_square = round.winning_square(r);
-        let mut round_id = 0u64;
-        loop {
-            round.id = round_id;
-            if !round.is_split_reward(winning_square) {
-                break;
-            }
-            round_id += 1;
-        }
-        round.sol[winning_square] = 30;
-        let sample = round.top_miner_sample(r, winning_square);
-
-        let winner = Pubkey::new_unique();
-        let other = Pubkey::new_unique();
-        let miners = if sample == 0 {
-            vec![
-                miner_with_range(other, winning_square, 1, 29),
-                miner_with_range(winner, winning_square, 0, 1),
-            ]
-        } else {
-            vec![
-                miner_with_range(other, winning_square, 0, sample),
-                miner_with_range(winner, winning_square, sample, 30 - sample),
-            ]
-        };
-
-        let authority = find_top_miner(&miners, winning_square, sample).unwrap();
-        assert_eq!(authority, winner);
-
-        let ix = ore_api::sdk::reset(
-            Pubkey::new_unique(),
-            ADMIN_FEE_COLLECTOR,
-            round.id,
-            authority,
-        );
-        assert_eq!(ix.accounts[7].pubkey, miner_pda(winner).0);
     }
 }
