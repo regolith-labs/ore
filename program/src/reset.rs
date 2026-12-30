@@ -204,13 +204,13 @@ pub fn process_reset(accounts: &[AccountInfo<'_>], _data: &[u8]) -> ProgramResul
                     sol_log("Top miner verified");
                     round.winner = miner.authority;
                 } else {
-                    panic!("Top miner verification failed");
+                    sol_log("Top miner verification failed");
                 }
             } else {
-                panic!("Top miner round id mismatch");
+                sol_log("Top miner round id mismatch");
             }
         } else {
-            panic!("Top miner account cannot be parsed");
+            sol_log("Top miner account cannot be parsed");
         }
     } else {
         sol_log("Split round");
