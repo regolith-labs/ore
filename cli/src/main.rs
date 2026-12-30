@@ -313,7 +313,7 @@ async fn claim(
                 &recipient,
                 &authority,
                 &[&authority],
-                miner.rewards_ore + miner.refined_ore,
+                miner.ore_unrefined + miner.ore_refined,
             )?);
         }
     }
@@ -368,12 +368,6 @@ async fn reset(
 ) -> Result<(), anyhow::Error> {
     let board = get_board(rpc).await?;
     let mut var = get_var(rpc, ORE_VAR_ADDRESS).await?;
-
-    let hash = solana_program::keccak::hashv(&[&var.end_at.to_le_bytes()]);
-    var.slot_hash = hash.to_bytes();
-    let v = keccak::Hash::new_from_array(var.slot_hash);
-
-    println!("Hash: {:?}", v);
     println!("Var: {:?}", var);
 
     let client = reqwest::Client::new();
@@ -389,7 +383,16 @@ async fn reset(
     let v = keccak::Hash::new_from_array(response.seed);
     println!("Seed: {:?}", v);
 
-    let top_miner = calculate_top_miner(rpc, &mut var, response.seed, board.round_id).await?;
+    let slot_hashes = get_slot_hashes(rpc).await?;
+    var.slot_hash = if let Some(slot_hash) = slot_hashes.get(&var.end_at) {
+        println!("Slot hash: {:?}", slot_hash);
+        slot_hash.to_bytes()
+    } else {
+        println!("Slot hash not found for slot {}", var.end_at);
+        solana_program::keccak::hashv(&[&var.end_at.to_le_bytes()]).to_bytes()
+    };
+
+    let top_miner = calculate_top_miner(rpc, &var, response.seed, board.round_id).await?;
     println!("Top miner: {}", top_miner);
 
     let config = get_config(rpc).await?;
@@ -414,31 +417,22 @@ async fn calculate_top_miner(
     round_id: u64,
 ) -> Result<Pubkey, anyhow::Error> {
     // Compute the finalized value using the same formula as entropy-api
-
     let value =
         solana_sdk::keccak::hashv(&[&var.slot_hash, &seed, &var.samples.to_le_bytes()]).to_bytes();
     let v = keccak::Hash::new_from_array(value);
     println!("Value: {:?}", v);
 
-    let r1 = u64::from_le_bytes(value[0..8].try_into().unwrap());
-    let r2 = u64::from_le_bytes(value[8..16].try_into().unwrap());
-    let r3 = u64::from_le_bytes(value[16..24].try_into().unwrap());
-    let r4 = u64::from_le_bytes(value[24..32].try_into().unwrap());
-    let r = r1 ^ r2 ^ r3 ^ r4;
+    let mut round = get_round(rpc, round_id).await?;
+    round.entropy = value;
+    let r = round.rng().expect("entropy value");
 
-    // Fetch round account
-    let round = get_round(rpc, round_id).await?;
+    let winning_square = round.winning_square(r);
 
-    // Calculate winning square and sample
-    let winning_square = round.winning_square(r) as usize;
-
-    // Check if split
-    if round.is_split_reward(winning_square) {
-        println!("Round {} is split, no top miner needed", round_id);
+    if round.is_split_reward(winning_square) || round.sol[winning_square] == 0 {
+        println!("Round {} is split or empty, no top miner needed", round_id);
         return Ok(Pubkey::default());
     }
 
-    // Calculate top miner sample
     let top_miner_sample = round.top_miner_sample(r, winning_square);
 
     println!(
@@ -446,32 +440,37 @@ async fn calculate_top_miner(
         round_id, winning_square, top_miner_sample
     );
 
-    // Fetch all miners for this round (round_id is at offset 512 in Miner account)
+    // Fetch all miners for this round (round_id is at offset 664 in Miner account)
     let filter = RpcFilterType::Memcmp(Memcmp::new_base58_encoded(664, &round_id.to_le_bytes()));
     let miners = get_program_accounts::<Miner>(rpc, ore_api::ID, vec![filter]).await?;
 
     println!("Fetched {} miners for round {}", miners.len(), round_id);
 
-    // Linear search for matching miner
-    for (miner_pda, miner) in miners.iter() {
-        let cumulative = miner.cumulative[winning_square];
-        let deployed = miner.deployed[winning_square];
-
-        if top_miner_sample >= cumulative && top_miner_sample < cumulative + deployed {
-            println!(
-                "Found top miner: {} (cumulative={}, deployed={})",
-                miner_pda, cumulative, deployed
-            );
-            return Ok(miner.authority);
-        }
+    if let Some(authority) = find_top_miner(&miners, winning_square, top_miner_sample) {
+        println!("Found top miner: {}", authority);
+        return Ok(authority);
     }
 
-    // No matching miner found - fall back to default
     println!(
         "No matching miner found for top_miner_sample={}",
         top_miner_sample
     );
     Ok(Pubkey::default())
+}
+
+fn find_top_miner(
+    miners: &[(Pubkey, Miner)],
+    winning_square: usize,
+    top_miner_sample: u64,
+) -> Option<Pubkey> {
+    for (_miner_pda, miner) in miners {
+        let cumulative = miner.sol_cumulative[winning_square];
+        let deployed = miner.sol[winning_square];
+        if top_miner_sample >= cumulative && top_miner_sample < cumulative + deployed {
+            return Some(miner.authority);
+        }
+    }
+    None
 }
 
 async fn deploy(
@@ -606,7 +605,7 @@ async fn checkpoint_all(
             // Log the expiry slot for the round.
             if !expiry_slots.contains_key(&miner.round_id) {
                 if let Ok(round) = get_round(rpc, miner.round_id).await {
-                    expiry_slots.insert(miner.round_id, round.expires_at);
+                    expiry_slots.insert(miner.round_id, round.closes_at);
                 }
             }
 
@@ -652,7 +651,7 @@ async fn close_all(
     let mut ixs = vec![];
     let clock = get_clock(rpc).await?;
     for (_i, (_address, round)) in rounds.iter().enumerate() {
-        if clock.slot >= round.expires_at {
+        if clock.slot >= round.closes_at {
             ixs.push(ore_api::sdk::close(
                 payer.pubkey(),
                 round.id,
@@ -750,7 +749,7 @@ async fn log_treasury(rpc: &RpcClient) -> Result<(), anyhow::Error> {
     );
     println!(
         "  miner_rewards_factor: {}",
-        treasury.miner_rewards_factor.to_i80f48().to_string()
+        treasury.rewards_factor.to_i80f48().to_string()
     );
     println!(
         "  total_refined: {} ORE",
@@ -758,7 +757,7 @@ async fn log_treasury(rpc: &RpcClient) -> Result<(), anyhow::Error> {
     );
     println!(
         "  total_unclaimed: {} ORE",
-        amount_to_ui_amount(treasury.total_unclaimed, TOKEN_DECIMALS)
+        amount_to_ui_amount(treasury.total_unrefined, TOKEN_DECIMALS)
     );
     Ok(())
 }
@@ -779,33 +778,33 @@ async fn log_round(rpc: &RpcClient) -> Result<(), anyhow::Error> {
         lamports_to_sol(Rent::default().minimum_balance(Round::SIZE))
     );
     println!("  Address: {}", round_address);
-    println!("  Count: {:?}", round.count);
-    println!("  Deployed: {:?}", round.deployed);
-    println!("  Expires at: {}", round.expires_at);
+    println!("  Count: {:?}", round.miners);
+    println!("  Deployed: {:?}", round.sol);
+    println!("  Expires at: {}", round.closes_at);
     println!("  Id: {:?}", round.id);
     println!(
         "  Motherlode: {} ORE",
         amount_to_ui_amount(round.motherlode, TOKEN_DECIMALS)
     );
     println!("  Rent payer: {}", round.rent_payer);
-    println!("  Slot hash: {:?}", round.slot_hash);
-    println!("  Top miner: {:?}", round.top_miner);
+    println!("  Slot hash: {:?}", round.entropy);
+    println!("  Top miner: {:?}", round.winner);
     println!(
         "  Top miner reward: {} ORE",
         amount_to_ui_amount(round.top_miner_reward(), TOKEN_DECIMALS)
     );
-    println!("  Total miners: {}", round.total_miners);
+    println!("  Total miners: {}", round.unique_miners);
     println!(
         "  Total deployed: {} SOL",
         lamports_to_sol(round.total_deployed())
     );
     println!(
         "  Total vaulted: {} SOL",
-        lamports_to_sol(round.total_vaulted)
+        lamports_to_sol(round.protocol_fee)
     );
     println!(
         "  Total returned SOL: {} SOL",
-        lamports_to_sol(round.total_returned_sol)
+        lamports_to_sol(round.total_returned)
     );
     if let Some(rng) = rng {
         println!("  Winning square: {}", round.winning_square(rng));
@@ -829,8 +828,8 @@ async fn log_miner(
     println!("Miner");
     println!("  address: {}", miner_address);
     println!("  authority: {}", miner.authority);
-    println!("  deployed: {:?}", miner.deployed);
-    println!("  cumulative: {:?}", miner.cumulative);
+    println!("  deployed: {:?}", miner.sol);
+    println!("  cumulative: {:?}", miner.sol_cumulative);
     println!(
         "  checkpoint_fee: {} SOL",
         lamports_to_sol(miner.checkpoint_fee)
@@ -842,19 +841,19 @@ async fn log_miner(
         "  rewards_factor: {}",
         miner.rewards_factor.to_i80f48().to_string()
     );
-    println!("  rewards_sol: {} SOL", lamports_to_sol(miner.rewards_sol));
+    println!("  rewards_sol: {} SOL", lamports_to_sol(miner.sol_returned));
     println!(
         "  rewards_ore: {} ORE",
-        amount_to_ui_amount(miner.rewards_ore, TOKEN_DECIMALS)
+        amount_to_ui_amount(miner.ore_unrefined, TOKEN_DECIMALS)
     );
     println!(
         "  refined_ore: {} ORE",
-        amount_to_ui_amount(miner.refined_ore, TOKEN_DECIMALS)
+        amount_to_ui_amount(miner.ore_refined, TOKEN_DECIMALS)
     );
     println!("  round_id: {}", miner.round_id);
     println!(
         "  lifetime_rewards_sol: {} SOL",
-        lamports_to_sol(miner.lifetime_rewards_sol)
+        lamports_to_sol(miner.lifetime_returned_sol)
     );
     println!(
         "  lifetime_rewards_ore: {} ORE",
@@ -936,7 +935,7 @@ async fn uncheckpointed(
             rounds
                 .entry(miner.round_id)
                 .or_default()
-                .push((*addr, miner.deployed.iter().sum::<u64>()));
+                .push((*addr, miner.sol.iter().sum::<u64>()));
         }
     }
 
@@ -983,26 +982,26 @@ async fn uncheckpointed(
                         if let Ok(miner) = Miner::try_from_bytes(&account.data) {
                             let mut rewards_sol: u64 = 0;
                             for i in 0..25 {
-                                if miner.deployed[i] == 0 {
+                                if miner.sol[i] == 0 {
                                     continue;
                                 }
                                 if i == winning_square {
                                     // Proportional share of winning square budget (matches on-chain).
-                                    let sq_total = round.deployed[winning_square];
+                                    let sq_total = round.sol[winning_square];
                                     let sq_admin = (sq_total / 100).max(1);
                                     let sq_returned = sq_total.saturating_sub(sq_admin);
-                                    rewards_sol += (miner.deployed[i] as u128 * sq_returned as u128
+                                    rewards_sol += (miner.sol[i] as u128 * sq_returned as u128
                                         / sq_total as u128)
                                         as u64;
                                 } else {
                                     // Proportional share of losing square budget (matches on-chain).
-                                    let sq_total = round.deployed[i];
+                                    let sq_total = round.sol[i];
                                     let sq_admin = (sq_total / 100).max(1);
                                     let sq_protocol =
                                         ((sq_total.saturating_sub(sq_admin)) / 10).max(1);
                                     let sq_returned =
                                         sq_total.saturating_sub(sq_admin + sq_protocol);
-                                    rewards_sol += (miner.deployed[i] as u128 * sq_returned as u128
+                                    rewards_sol += (miner.sol[i] as u128 * sq_returned as u128
                                         / sq_total as u128)
                                         as u64;
                                 }
@@ -1153,6 +1152,16 @@ async fn get_round(rpc: &RpcClient, id: u64) -> Result<Round, anyhow::Error> {
     let account = rpc.get_account(&round_pda.0).await?;
     let round = Round::try_from_bytes(&account.data)?;
     Ok(*round)
+}
+
+async fn get_slot_hashes(
+    rpc: &RpcClient,
+) -> Result<solana_sdk::slot_hashes::SlotHashes, anyhow::Error> {
+    let data = rpc
+        .get_account_data(&solana_sdk::sysvar::slot_hashes::ID)
+        .await?;
+    let slot_hashes = bincode::deserialize(&data)?;
+    Ok(slot_hashes)
 }
 
 async fn get_treasury(rpc: &RpcClient) -> Result<Treasury, anyhow::Error> {
@@ -1414,5 +1423,74 @@ where
             }
             _ => return Err(anyhow::anyhow!("Failed to get program accounts: {}", err)),
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bytemuck::Zeroable;
+
+    fn miner_with_range(
+        authority: Pubkey,
+        winning_square: usize,
+        cumulative: u64,
+        deployed: u64,
+    ) -> (Pubkey, Miner) {
+        let mut miner = Miner::zeroed();
+        miner.authority = authority;
+        miner.sol_cumulative[winning_square] = cumulative;
+        miner.sol[winning_square] = deployed;
+        (miner_pda(authority).0, miner)
+    }
+
+    #[test]
+    fn miner_round_id_memcmp_offset_is_664() {
+        assert_eq!(8 + std::mem::offset_of!(Miner, round_id), 664);
+    }
+
+    #[test]
+    fn reset_ix_top_miner_is_the_pda_whose_range_contains_the_sample() {
+        let mut entropy = [1u8; 32];
+        entropy[0] = 7;
+        let mut round = Round::zeroed();
+        round.entropy = entropy;
+        let r = round.rng().expect("entropy value");
+        let winning_square = round.winning_square(r);
+        let mut round_id = 0u64;
+        loop {
+            round.id = round_id;
+            if !round.is_split_reward(winning_square) {
+                break;
+            }
+            round_id += 1;
+        }
+        round.sol[winning_square] = 30;
+        let sample = round.top_miner_sample(r, winning_square);
+
+        let winner = Pubkey::new_unique();
+        let other = Pubkey::new_unique();
+        let miners = if sample == 0 {
+            vec![
+                miner_with_range(other, winning_square, 1, 29),
+                miner_with_range(winner, winning_square, 0, 1),
+            ]
+        } else {
+            vec![
+                miner_with_range(other, winning_square, 0, sample),
+                miner_with_range(winner, winning_square, sample, 30 - sample),
+            ]
+        };
+
+        let authority = find_top_miner(&miners, winning_square, sample).unwrap();
+        assert_eq!(authority, winner);
+
+        let ix = ore_api::sdk::reset(
+            Pubkey::new_unique(),
+            ADMIN_FEE_COLLECTOR,
+            round.id,
+            authority,
+        );
+        assert_eq!(ix.accounts[7].pubkey, miner_pda(winner).0);
     }
 }
