@@ -12,8 +12,7 @@ const RECEIVABLES: Pubkey = pubkey!("Ag3AkRaEbqu3yEVibhEQsgEAxoLrC2MyEcxSEXRxfCu
 
 /// Send vaulted SOL from the treasury to the reserve.
 pub fn process_wrap(accounts: &[AccountInfo<'_>], data: &[u8]) -> ProgramResult {
-    let args = Wrap::try_from_bytes(data)?;
-    let amount = u64::from_le_bytes(args.amount);
+    let _args = Wrap::try_from_bytes(data)?;
 
     let [signer_info, board_info, receivables_info, treasury_info, ore_program] = accounts else {
         return Err(ProgramError::NotEnoughAccountKeys);
@@ -24,18 +23,13 @@ pub fn process_wrap(accounts: &[AccountInfo<'_>], data: &[u8]) -> ProgramResult 
     treasury_info.as_account_mut::<Treasury>(&ore_api::ID)?;
     ore_program.is_program(&ore_api::ID)?;
 
-    let balance = treasury_info.lamports() - Rent::get()?.minimum_balance(Treasury::SIZE);
-    let amount = balance.min(amount);
-    if amount > 0 {
-        treasury_info.send(amount, receivables_info);
-        sol_log(&format!("Sent {} SOL to the reserve", lamports_to_sol(amount)).as_str());
+    let amount = treasury_info.lamports() - Rent::get()?.minimum_balance(Treasury::SIZE);
+    if amount == 0 {
+        return Ok(());
     }
 
-    let min_balance = Rent::get()?.minimum_balance(Treasury::SIZE);
-    assert!(
-        treasury_info.lamports() >= min_balance,
-        "Insufficient SOL balance"
-    );
+    treasury_info.send(amount, receivables_info);
+    sol_log(&format!("Sent {} SOL to the reserve", lamports_to_sol(amount)).as_str());
 
     let ts = Clock::get()?.unix_timestamp;
     program_log(
